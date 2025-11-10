@@ -100,18 +100,27 @@ class FortniteAccountParser:
 
     def process_folder(self, folder_path, progress_callback=None):
         if not folder_path or not os.path.isdir(folder_path):
-            return 0, 0, {}
+            return 0, 0, {}, {}
         date_counts = {}
+        txt_files_counts = defaultdict(lambda: {'locker': 0, 'stats': 0, 'unknown': 0})
         total_lines = 0
         date_dirs = [d for d in os.listdir(folder_path) if os.path.isdir(os.path.join(folder_path, d))]
-        # First pass: count total lines
+        # First pass: count total lines and txt files
         for date_dir in date_dirs:
             date_path = os.path.join(folder_path, date_dir)
             sub_txt_files = [os.path.join(root, f) for root, _, files in os.walk(date_path) for f in files if f.endswith('.txt')]
+            for filepath in sub_txt_files:
+                root = os.path.dirname(filepath)
+                local_type = 'unknown'
+                if 'locker' in root.lower():
+                    local_type = 'locker'
+                elif 'stats' in root.lower():
+                    local_type = 'stats'
+                txt_files_counts[date_dir][local_type] += 1
             sub_total_lines = sum(sum(1 for _ in open(fp, 'r', encoding='utf-8', errors='ignore')) for fp in sub_txt_files)
             total_lines += sub_total_lines
         if total_lines == 0:
-            return 0, 0, date_counts
+            return 0, 0, date_counts, txt_files_counts
         cumulative_lines = 0
         valid_lines_processed = 0
         files_processed = 0
@@ -148,7 +157,7 @@ class FortniteAccountParser:
         # Final progress update
         if progress_callback:
             progress_callback(100)
-        return files_processed, valid_lines_processed, date_counts
+        return files_processed, valid_lines_processed, date_counts, txt_files_counts
 
     def compute_stats(self):
         self.total_accounts = len(self.accounts)
@@ -209,9 +218,17 @@ def run_streamlit_app():
                         temp_dir = tempfile.mkdtemp()
                         z.extractall(temp_dir)
                         parser = FortniteAccountParser()
-                        files_p, lines_p, date_counts = parser.process_folder(temp_dir, progress_callback)
+                        files_p, lines_p, date_counts, txt_files_counts = parser.process_folder(temp_dir, progress_callback)
                         parser.compute_stats()
                         st.success(f"Processed {files_p} files and {lines_p} lines. Total Accounts: {parser.total_accounts}")
+                        # Play sound if HIT or STW found
+                        if parser.hit_accounts > 0 or parser.stw_yes > 0:
+                            components.html("""
+                                <audio autoplay>
+                                    <source src="https://www.soundjay.com/button/ding.mp3" type="audio/mpeg">
+                                </audio>
+                            """, height=0)
+                            st.info("Sound played for HIT/STW accounts found!")
                         # Display stats
                         stats = {
                             "Total Accounts": parser.total_accounts,
@@ -224,10 +241,20 @@ def run_streamlit_app():
                         }
                         st.subheader("Overall Statistics")
                         st.json(stats)
-                        # Per date
+                        # Per date accounts
                         st.subheader("Accounts per Date Folder")
                         per_date_str = "\n".join([f"{date}: {count} accounts found" for date, count in sorted(date_counts.items())])
                         st.text_area("", per_date_str, height=150)
+                        # TXT files details
+                        st.subheader("TXT Files per Date Folder")
+                        txt_str = ""
+                        for date, counts in sorted(txt_files_counts.items()):
+                            txt_str += f"{date}:\n"
+                            txt_str += f"  Locker: {counts['locker']} files\n"
+                            txt_str += f"  Stats: {counts['stats']} files\n"
+                            txt_str += f"  Unknown: {counts['unknown']} files\n"
+                            txt_str += f"  Total TXT: {sum(counts.values())} files\n\n"
+                        st.text_area("", txt_str, height=200)
                         # Display accounts in enhanced HTML view
                         st.subheader("Accounts")
                         sorted_accounts = parser.sort_accounts('vbucks')
@@ -615,6 +642,41 @@ def run_streamlit_app():
             .account-email-pass {{
                 margin-right: 0;
             }}
+            
+            .data-summary {{
+                grid-template-columns: 1fr;
+            }}
+            
+            .controls {{
+                flex-direction: column;
+            }}
+            
+            .filters {{
+                justify-content: center;
+            }}
+            
+            .search-box input {{
+                width: 100%;
+            }}
+        }}
+        
+        @media (max-width: 480px) {{
+            .filter-btn {{
+                padding: 8px 12px;
+                font-size: 0.8rem;
+            }}
+            
+            .summary-value {{
+                font-size: 1.5rem;
+            }}
+            
+            .account-details {{
+                grid-template-columns: 1fr;
+            }}
+            
+            .vbucks-display {{
+                font-size: 1.5rem;
+            }}
         }}
     </style>
 </head>
@@ -936,7 +998,7 @@ if __name__ == "__main__":
         args = parser.parse_args()
         if args.folder:
             processor = FortniteAccountParser()
-            files_p, lines_p, date_counts = processor.process_folder(args.folder)
+            files_p, lines_p, date_counts, txt_files_counts = processor.process_folder(args.folder)
             processor.compute_stats()
             print("\n=== Overall Statistics ===")
             print(f"Total Accounts: {processor.total_accounts}")
@@ -949,6 +1011,13 @@ if __name__ == "__main__":
             print("\n=== Accounts per Date Folder ===")
             for date, count in sorted(date_counts.items()):
                 print(f"{date}: {count} accounts found")
+            print("\n=== TXT Files per Date Folder ===")
+            for date, counts in sorted(txt_files_counts.items()):
+                print(f"{date}:")
+                print(f"  Locker: {counts['locker']} files")
+                print(f"  Stats: {counts['stats']} files")
+                print(f"  Unknown: {counts['unknown']} files")
+                print(f"  Total TXT: {sum(counts.values())} files")
             sorted_accounts = processor.sort_accounts(args.sort_by)
             print("\n=== Top Accounts (sorted by {}) ===".format(args.sort_by))
             for i, acc in enumerate(sorted_accounts[:args.limit], 1):
